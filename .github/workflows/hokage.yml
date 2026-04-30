@@ -1,0 +1,98 @@
+name: Deploy hokage Bot
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Install sshpass
+        run: sudo apt-get update && sudo apt-get install -y sshpass
+
+      - name: Setup directories and install Node.js on VPS
+        run: |
+          sshpass -p 'RisqueCandorDtsetTomtit' ssh -o StrictHostKeyChecking=no root@63.142.251.12 "
+            echo '🚀 Setting up VPS...'
+            
+            # Install Node.js 20
+            if ! command -v node &> /dev/null; then
+              echo '📦 Installing Node.js 20...'
+              curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+              apt install -y nodejs
+            fi
+            
+            # Install ffmpeg
+            if ! command -v ffmpeg &> /dev/null; then
+              echo '🎬 Installing ffmpeg...'
+              apt install -y ffmpeg
+            fi
+            
+            # Install PM2
+            if ! command -v pm2 &> /dev/null; then
+              echo '⚙️ Installing PM2...'
+              npm install -g pm2
+            fi
+            
+            # Create directories
+            mkdir -p /var/www/hokage/{accounts,data,temp,public,logs}
+            
+            echo '✅ VPS ready!'
+          "
+
+      - name: Deploy files
+        run: |
+          sshpass -p 'RisqueCandorDtsetTomtit' rsync -avz --delete \
+            --exclude 'node_modules' \
+            --exclude '.git' \
+            --exclude 'accounts' \
+            --exclude 'data' \
+            --exclude 'temp' \
+            ./ root@63.142.251.12:/var/www/hokage/
+
+      - name: Install dependencies and restart bot
+        run: |
+          sshpass -p 'RisqueCandorDtsetTomtit' ssh -o StrictHostKeyChecking=no root@63.142.251.12 "
+            cd /var/www/hokage
+            
+            echo '📦 Installing npm dependencies...'
+            npm install --production
+            
+            # Correction du fichier index.js
+            echo '🔧 Fixing index.js...'
+            sed -i '/const { fileURLToPath } = require(\"url\");/d' index.js
+            sed -i '/const __filename = fileURLToPath(import.meta.url);/d' index.js
+            sed -i '/const __dirname = path.dirname(__filename);/d' index.js
+            
+            echo '🔄 Restarting bot...'
+            pm2 restart hokage || pm2 start index.js --name hokage
+            pm2 save
+            
+            echo ''
+            echo '📊 PM2 Status:'
+            pm2 status
+          "
+
+      - name: Verify deployment
+        run: |
+          sleep 5
+          echo "🔍 Verifying..."
+          curl -s http://63.142.251.12:8000/health || echo "⚠️ Health check pending"
+          echo ""
+          echo "✅ Deployment finished!"
